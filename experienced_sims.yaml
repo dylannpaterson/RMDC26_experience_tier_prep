@@ -1,0 +1,24 @@
+# RMDC26 Experienced Tier - Multi-Simulation Config
+# Run with:
+#   python Experienced_Scripts/format_to_parquet.py \
+#       --sims-config experienced_sims.yaml \
+#       --output RMDC26_Experienced_Data.parquet
+#
+# Event lists are expected in the same directory as this config file.
+# gulls_stars_dir is shared across all four simulations.
+
+gulls_stars_dir: /fs/project/gaudi.1/aass/synthpop_cats/Huston2024_surot2d_binaries_V2
+sources_file: binary_gulls_surot2d_H2024_V2.sources
+
+simulations:
+  - event_list: RMDC26_CPSQ12101_event_list.txt
+    gulls_out_dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ12101
+    fit_results: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ12101/fit_results.csv
+
+  - event_list: RMDC26_CPSQ611101_event_list.txt
+    gulls_out_dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ611101
+    fit_results: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ611101/fit_results.csv
+
+  - event_list: RMDC26_SPMA03111_event_list.txt
+    gulls_out_dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_SPMA03111
+    fit_results: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_SPMA03111/fit_results.csv
