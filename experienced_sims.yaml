@@ -1,24 +1,42 @@
 # RMDC26 Experienced Tier - Multi-Simulation Config
-# Run with:
-#   python Experienced_Scripts/format_to_parquet.py \
-#       --sims-config experienced_sims.yaml \
-#       --output RMDC26_Experienced_Data.parquet
-#
-# Event lists are expected in the same directory as this config file.
-# gulls_stars_dir is shared across all four simulations.
 
 gulls_stars_dir: /fs/project/gaudi.1/aass/synthpop_cats/Huston2024_surot2d_binaries_V2
 sources_file: binary_gulls_surot2d_H2024_V2.sources
+output: RMDC26_Experienced_Data.parquet
+full_output: RMDC26_Experienced_Data_Full.parquet
+
+# Global pipeline parameters
+sample_size: 700
+multiplier: 1.0
+min_flatchi2: 0.0
+var_fraction: 0.5
+chi2_threshold: 5000.0
+ndays: 5000
+add_variability: true
+sanity_plots_dir: sanity_plots
+max_sanity_plots: null
+fit_jobs: 1
+fit_skip_plots: false
+fit_skip_consolidation: false
 
 simulations:
-  - event_list: RMDC26_CPSQ12101_event_list.txt
-    gulls_out_dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ12101
-    fit_results: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ12101/fit_results.csv
+  - name: CPSQ12101
+    event_list: RMDC26_CPSQ12101_event_list.txt
+    dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ12101
+    hdf5:
+      - /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ12101/analysis/RMDC26_CPSQ12101.out.hdf5
+    fit_results_csv: /fs/project/gaudi.1/dylan/RMDC26_experienced/RMDC26_CPSQ12101/fit_results.csv
 
-  - event_list: RMDC26_CPSQ611101_event_list.txt
-    gulls_out_dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ611101
-    fit_results: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ611101/fit_results.csv
+  - name: CPSQ611101
+    event_list: RMDC26_CPSQ611101_event_list.txt
+    dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ611101
+    hdf5:
+      - /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_CPSQ611101/analysis/RMDC26_CPSQ611101.out.hdf5
+    fit_results_csv: /fs/project/gaudi.1/dylan/RMDC26_experienced/RMDC26_CPSQ611101/fit_results.csv
 
-  - event_list: RMDC26_SPMA03111_event_list.txt
-    gulls_out_dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_SPMA03111
-    fit_results: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_SPMA03111/fit_results.csv
+  - name: SPMA03111
+    event_list: RMDC26_SPMA03111_event_list.txt
+    dir: /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_SPMA03111
+    hdf5:
+      - /fs/project/gaudi.1/RMDC26/Experienced_Sims/RMDC26_SPMA03111/analysis/RMDC26_SPMA03111.out.hdf5
+    fit_results_csv: /fs/project/gaudi.1/dylan/RMDC26_experienced/RMDC26_SPMA03111/fit_results.csv

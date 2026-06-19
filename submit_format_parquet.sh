@@ -28,7 +28,6 @@ mkdir -p logs sanity_plots
 
 N_WORKERS=16                           # Must match --array=0-<N_WORKERS-1> above
 SIMS_CONFIG="experienced_sims.yaml"
-OUTPUT="RMDC26_Experienced_Data.parquet"
 SANITY_DIR="sanity_plots"
 SCRIPT="format_to_parquet.py"
 
@@ -45,8 +44,6 @@ echo "=========================================================="
 
 python $SCRIPT \
     --sims-config  "$SIMS_CONFIG" \
-    --output       "$OUTPUT" \
-    --full-output  "RMDC26_Experienced_Data_Full.parquet" \
     --sanity-plots-dir "$SANITY_DIR" \
     --add-variability \
     --var-fraction 0.5 \

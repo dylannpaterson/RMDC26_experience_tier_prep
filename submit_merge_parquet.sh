@@ -26,8 +26,6 @@ set -e
 mkdir -p logs
 
 N_WORKERS=16                           # Must match the array job
-OUTPUT="RMDC26_Experienced_Data.parquet"
-FULL_OUTPUT="RMDC26_Experienced_Data_Full.parquet"
 SCRIPT="merge_parquet_parts.py"
 
 module load mamba
@@ -41,8 +39,7 @@ echo "  Started : $(date)"
 echo "=========================================================="
 
 python $SCRIPT \
-    --output    "$OUTPUT" \
-    --full-output "$FULL_OUTPUT" \
+    --config    experienced_sims.yaml \
     --n-workers $N_WORKERS
 
 echo "=========================================================="

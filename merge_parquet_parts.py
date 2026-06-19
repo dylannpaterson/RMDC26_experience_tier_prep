@@ -27,12 +27,15 @@ import sys
 
 import numpy as np
 import pandas as pd
+import yaml
 
 
 def main():
     parser = argparse.ArgumentParser(description="Merge partial parquet outputs from parallel format_to_parquet workers.")
-    parser.add_argument("--output", required=True,
-                        help="Final output parquet path, e.g. RMDC26_Experienced_Data.parquet")
+    parser.add_argument("--config", default=None,
+                        help="Path to YAML config file (reads 'output' and 'full_output' keys).")
+    parser.add_argument("--output", default=None,
+                        help="Final output parquet path (overrides YAML).")
     parser.add_argument("--full-output", default=None,
                         help="Optional final output path for the full unfiltered parquet dataframe.")
     parser.add_argument("--n-workers", type=int, required=True,
@@ -40,6 +43,15 @@ def main():
     parser.add_argument("--seed", type=int, default=42,
                         help="RNG seed for event-level shuffle (default: 42).")
     args = parser.parse_args()
+
+    # Read output paths from YAML if not provided on CLI
+    if args.config and os.path.exists(args.config):
+        with open(args.config, 'r') as f:
+            yaml_cfg = yaml.safe_load(f)
+        if args.output is None:
+            args.output = yaml_cfg.get('output')
+        if args.full_output is None:
+            args.full_output = yaml_cfg.get('full_output') or args.output
 
     base, ext = os.path.splitext(args.output)
     part_paths = [f"{base}.part{i:03d}{ext}" for i in range(args.n_workers)]

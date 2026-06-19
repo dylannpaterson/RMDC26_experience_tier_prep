@@ -304,15 +304,47 @@ def fit_single_lc(lc_path, out_dir, skip_plots, task_id=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Fit all .lc files in a folder using the self-convolution pipeline.")
-    parser.add_argument("--dir", type=str, required=True, help="Directory containing .lc files.")
+    parser.add_argument("--config", help="Path to YAML configuration file.")
+    parser.add_argument("--sim-id", help="The identifier of the simulation to run (from the 'simulations' list in the config).")
+    parser.add_argument("--dir", type=str, default=None, help="Directory containing .lc files.")
     parser.add_argument("--out", "-o", type=str, default=None, help="Directory to save output CSV and plots. Defaults to the input directory.")
-    parser.add_argument("--skip-plots", action="store_true", help="Skip generating diagnostic plots.")
+    parser.add_argument("--skip-plots", action="store_true", default=None, help="Skip generating diagnostic plots.")
     parser.add_argument("--max-events", "-n", type=int, default=None, help="Maximum number of events/files to process.")
-    parser.add_argument("--jobs", "-j", type=int, default=1, help="Number of parallel processes to use.")
-    # Setup Figure and GridSpec
-    parser.add_argument("--skip-consolidation", action="store_true", help="Skip consolidating individual CSVs into the final unified CSV at the end.")
-    args = parser.parse_args()
+    parser.add_argument("--jobs", "-j", type=int, default=None, help="Number of parallel processes to use.")
+    parser.add_argument("--skip-consolidation", action="store_true", default=None, help="Skip consolidating individual CSVs into the final unified CSV at the end.")
+    args_namespace = parser.parse_args()
+
+    # Load configuration from YAML and override with command line arguments
+    config_dict = load_config(args_namespace)
+
+    # Handle Simulation-specific overrides from Master YAML
+    if args_namespace.sim_id:
+        simulations = config_dict.get('simulations', [])
+        target_sim = next((s for s in simulations if s.get('name') == args_namespace.sim_id), None)
+        
+        if target_sim:
+            print(f"Found simulation '{args_namespace.sim_id}' in config. Applying overrides...")
+            for k, v in target_sim.items():
+                if k != 'name' and args_namespace.__dict__.get(k) is None:
+                    config_dict[k] = v
+        else:
+            print(f"Error: Simulation ID '{args_namespace.sim_id}' not found in config.")
+            sys.exit(1)
+
+    class ConfigProxy:
+        def __init__(self, d):
+            for k, v in d.items():
+                setattr(self, k, v)
+            for k, v in args_namespace.__dict__.items():
+                if not hasattr(self, k):
+                    setattr(self, k, v)
+
+    args = ConfigProxy(config_dict)
     
+    if args.dir is None:
+        print("Error: --dir is required.")
+        sys.exit(1)
+        
     dir_path = args.dir
     out_dir = args.out if args.out is not None else dir_path
     os.makedirs(out_dir, exist_ok=True)
@@ -442,4 +474,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-

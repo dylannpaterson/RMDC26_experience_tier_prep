@@ -2,8 +2,11 @@ import argparse
 import pandas as pd
 import numpy as np
 import os
+import sys
+import glob
 from typing import Optional
 from scipy.optimize import minimize
+from utils.config_manager import load_config
 
 # =============================================================================
 # MIXTURE MODEL FUNCTIONS
@@ -161,14 +164,55 @@ def get_run_prefix(name):
 
 def main():
     parser = argparse.ArgumentParser(description="Select and sample events globally from multiple RMDC26 HDF5 and fit files.")
-    parser.add_argument("--hdf5", required=True, nargs='+', help="One or more HDF5 metadata files to process.")
-    parser.add_argument("--output", default="Experienced_event_list.txt", help="Output event list filename.")
-    parser.add_argument("--min-flatchi2", type=float, default=0.0, help="Minimum ObsGroup_0_flatchi2 to filter non-events.")
-    parser.add_argument("--sample-size", type=int, help="Optional: global fixed number of events to sample.")
-    parser.add_argument("--multiplier", type=float, default=1.0, help="Multiplier for the expected number of events (default: 1.0).")
+    parser.add_argument("--config", help="Path to YAML configuration file.")
+    parser.add_argument("--sim-id", help="The identifier of the simulation to run (from the 'simulations' list in the config).")
+    parser.add_argument("--hdf5", nargs='+', help="One or more HDF5 metadata files to process.")
+    parser.add_argument("--event-list", help="Output event list filename (overrides event_list from config).")
+    parser.add_argument("--min-flatchi2", type=float, help="Minimum ObsGroup_0_flatchi2 to filter non-events.")
+    parser.add_argument("--sample-size", type=int, help="Optional: global fixed number of events to sample (overrides sample_size from config).")
+    parser.add_argument("--multiplier", type=float, help="Multiplier for the expected number of events (default: 1.0).")
     parser.add_argument("--gmm-filtered-csv", nargs='+', help="Optional: one or more CSV files of GMM-filtered anomalies.")
     parser.add_argument("--fit-results-csv", nargs='+', help="Optional: one or more raw fit_results.csv files.")
-    args = parser.parse_args()
+    parser.add_argument("--n-workers", type=int, default=1, help="Number of parallel workers for SLURM array splitting.")
+    parser.add_argument("--worker-index", type=int, default=0, help="0-based index of this worker.")
+    args_namespace = parser.parse_args()
+
+    # Load configuration from YAML and override with command line arguments
+    config = load_config(args_namespace)
+
+    # Handle Simulation-specific overrides from Master YAML
+    if args_namespace.sim_id:
+        simulations = config.get('simulations', [])
+        target_sim = next((s for s in simulations if s.get('name') == args_namespace.sim_id), None)
+        
+        if target_sim:
+            print(f"Found simulation '{args_namespace.sim_id}' in config. Applying overrides...")
+            for k, v in target_sim.items():
+                if k != 'name' and args_namespace.__dict__.get(k) is None:
+                    config[k] = v
+        else:
+            print(f"Error: Simulation ID '{args_namespace.sim_id}' not found in config.")
+            sys.exit(1)
+
+    class ConfigProxy:
+        def __init__(self, d):
+            for k, v in d.items():
+                setattr(self, k, v)
+            for k, v in args_namespace.__dict__.items():
+                if not hasattr(self, k):
+                    setattr(self, k, v)
+
+    args = ConfigProxy(config)
+
+    # Use simulation's event_list as output if --event-list not explicitly provided on CLI
+    if args_namespace.event_list is None and hasattr(args, 'event_list') and args.event_list:
+        print(f"Using simulation event_list as output: {args.event_list}")
+
+    # Ensure list-type args are always lists (YAML/sim overrides may provide strings)
+    for key in ['fit_results_csv', 'gmm_filtered_csv', 'hdf5']:
+        val = getattr(args, key, None)
+        if isinstance(val, str):
+            setattr(args, key, [val])
 
     # 1. Load Keys from Dynamic MLE Fits or existing GMM CSVs
     mixture_keys = set()
@@ -205,21 +249,35 @@ def main():
     # 2. Load and Combine all HDF5 dataframes
     dfs = []
     print("\nReading HDF5 files...")
-    for hdf_path in args.hdf5:
-        if not os.path.exists(hdf_path):
-            print(f"Skipping missing HDF5: {hdf_path}")
-            continue
-        with pd.HDFStore(hdf_path, 'r') as store:
-            df = store.select('out')
+    if args.hdf5:
+        # Worker splitting: only process a subset of the HDF5 files
+        all_hdf5 = args.hdf5
+        if len(all_hdf5) == 1 and os.path.isdir(all_hdf5[0]):
+             all_hdf5 = sorted(glob.glob(os.path.join(all_hdf5[0], "*.hdf5")))
         
-        runname = os.path.basename(hdf_path).replace(".out.hdf5", "").replace("_rerun", "")
-        run_pref = get_run_prefix(runname)
-        df['run_pref'] = run_pref
-        df['runname_orig'] = runname
-        dfs.append(df)
+        if args.n_workers > 1:
+            # Use modulo to distribute files across workers
+            all_hdf5 = [f for i, f in enumerate(all_hdf5) if i % args.n_workers == args.worker_index]
+            print(f"Worker {args.worker_index}/{args.n_workers}: processing {len(all_hdf5)} files.")
+        
+        for hdf_path in all_hdf5:
+            if not os.path.exists(hdf_path):
+                print(f"Skipping missing HDF5: {hdf_path}")
+                continue
+            with pd.HDFStore(hdf_path, 'r') as store:
+                df = store.select('out')
+            
+            runname = os.path.basename(hdf_path).replace(".out.hdf5", "").replace("_rerun", "")
+            run_pref = get_run_prefix(runname)
+            df['run_pref'] = run_pref
+            df['runname_orig'] = runname
+            dfs.append(df)
+    else:
+        print("Error: No HDF5 files specified.")
+        return
         
     if not dfs:
-        print("Error: No HDF5 files were loaded.")
+        print("Error: No HDF5 files were loaded (check if worker index is valid or files exist).")
         return
         
     df_combined = pd.concat(dfs, ignore_index=True)
@@ -340,8 +398,8 @@ def main():
         
     if out_dfs:
         final_list = pd.concat(out_dfs, ignore_index=True)
-        final_list.to_csv(args.output, sep=' ', index=False)
-        print(f"Successfully saved {len(final_list)} selected events to {args.output}")
+        final_list.to_csv(args.event_list, sep=' ', index=False)
+        print(f"Successfully saved {len(final_list)} selected events to {args.event_list}")
     else:
         print("No events selected.")
 

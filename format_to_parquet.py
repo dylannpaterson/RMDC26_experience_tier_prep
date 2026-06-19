@@ -7,6 +7,7 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 import astropy.units as u
 from typing import Dict, Tuple, List
+from utils.config_manager import load_config
 
 try:
     import yaml
@@ -610,7 +611,7 @@ def main():
         description="Convert RMDC26 lightcurves to ML-ready Parquet format.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Expects a YAML config file (--sims-config) with the structure:
+Expects a YAML config file (--config, --sims-config, or --ms-config) with the structure:
 
   simulations:
     - event_list: /path/to/sim1_list.txt
@@ -618,29 +619,49 @@ Expects a YAML config file (--sims-config) with the structure:
     - event_list: /path/to/sim2_list.txt
       gulls_out_dir: /path/to/sim2/output
   gulls_stars_dir: /path/to/shared/starfields   # optional top-level key
+  sources_file: binary_gulls_surot2d_H2024_V2.sources # optional top-level key
 
 All sims share the same starfields directory. Anonymous RMDC26_NNNNNN
 names are assigned globally across all sims so every event in the
 merged output file has a unique identifier.
 """
     )
-    parser.add_argument("--sims-config", "--ms-config", required=True, help="YAML config listing simulation (event_list, gulls_out_dir) pairs.")
-    parser.add_argument("--gulls-stars-dir", default="/fs/project/gaudi.1/crisp/gulls/starfields/Huston2024_surot2d_binaries", help="Shared starfields directory (overridden by gulls_stars_dir in YAML if present).")
-    parser.add_argument("--output", default="RMDC26_Experienced_Data.parquet", help="Output parquet filename.")
+    parser.add_argument("--config", "--sims-config", "--ms-config", help="Path to YAML configuration file.")
+    parser.add_argument("--sim-id", help="The identifier of the simulation to run (from the 'simulations' list in the config).")
+    parser.add_argument("--gulls-stars-dir", default=None, help="Shared starfields directory.")
+    parser.add_argument("--output", default=None, help="Output parquet filename.")
     parser.add_argument("--full-output", default=None, help="Optional path to save the complete, unfiltered dataframe.")
-    parser.add_argument("--add-variability", action="store_true", help="Inject stellar variability using butterpy.")
-    parser.add_argument("--var-fraction", type=float, default=0.25, help="Fraction of events to inject variability into.")
-    parser.add_argument("--chi2-threshold", type=float, default=5000.0, help="Maximum delta chi2 threshold for variability.")
-    parser.add_argument("--ndays", type=int, default=5000, help="Number of days for butterpy simulation.")
+    parser.add_argument("--add-variability", action="store_true", default=None, help="Inject stellar variability using butterpy.")
+    parser.add_argument("--var-fraction", type=float, default=None, help="Fraction of events to inject variability into.")
+    parser.add_argument("--chi2-threshold", type=float, default=None, help="Maximum delta chi2 threshold for variability.")
+    parser.add_argument("--ndays", type=int, default=None, help="Number of days for butterpy simulation.")
     parser.add_argument("--write-var-lc-dir", default=None, help="Directory to save the modified variable lightcurve (.lc) files.")
     parser.add_argument("--var-metadata", default=None, help="Output path for the separate variability parameters CSV file.")
     parser.add_argument("--sanity-plots-dir", default=None, help="If set, write a diagnostic lightcurve + astrometry plot for every event to this directory.")
     parser.add_argument("--max-sanity-plots", type=int, default=None, help="Cap the number of sanity plots written (default: unlimited). Useful for large runs where writing thousands of PNGs is slow.")
-    parser.add_argument("--n-workers", type=int, default=1,
-                        help="Total number of parallel workers (matches the SLURM array size). Default 1 = no parallelism.")
-    parser.add_argument("--worker-index", type=int, default=0,
-                        help="0-based index of this worker (set to $SLURM_ARRAY_TASK_ID). Default 0.")
-    args = parser.parse_args()
+    parser.add_argument("--n-workers", type=int, default=None, help="Total number of parallel workers (matches the SLURM array size). Default 1 = no parallelism.")
+    parser.add_argument("--worker-index", type=int, default=None, help="0-based index of this worker (set to $SLURM_ARRAY_TASK_ID). Default 0.")
+    args_namespace = parser.parse_args()
+
+    # Load configuration from YAML and merge with command line arguments
+    config_path = getattr(args_namespace, 'config', None) or \
+                  getattr(args_namespace, 'sims_config', None) or \
+                  getattr(args_namespace, 'ms_config', None)
+    
+    config_dict = load_config(args_namespace, config_path=config_path)
+
+    class ConfigProxy:
+        def __init__(self, d):
+            for k, v in d.items():
+                setattr(self, k, v)
+
+    args = ConfigProxy(config_dict)
+
+    # CLI overrides YAML
+    if args.output is None:
+        args.output = config_dict.get('output')
+    if args.full_output is None:
+        args.full_output = args.output
 
     if args.add_variability and GullsButterpyInterface is None:
         raise ImportError(
@@ -655,20 +676,55 @@ merged output file has a unique identifier.
     if yaml is None:
         print("Error: PyYAML is not installed. Run: pip install pyyaml")
         sys.exit(1)
-    with open(args.sims_config, 'r') as fh:
-        config = yaml.safe_load(fh)
-    sim_pairs = [
-        (str(s['event_list']), str(s['gulls_out_dir']), str(s['fit_results']) if 'fit_results' in s else None)
-        for s in config.get('simulations', [])
-    ]
+
+    simulations = config_dict.get('simulations', [])
+    if args_namespace.sim_id:
+        target_sim = next((s for s in simulations if s.get('name') == args_namespace.sim_id), None)
+        if target_sim:
+            # If sim-id is provided, only process this one
+            sim_pairs = [
+                (
+                    str(target_sim['event_list']),
+                    str(target_sim['dir']),
+                    str(target_sim.get('fit_results_csv')) if 'fit_results_csv' in target_sim else None
+                )
+            ]
+            # Update config_dict with target_sim values if not provided via CLI
+            for k, v in target_sim.items():
+                if k != 'name' and args_namespace.__dict__.get(k) is None:
+                    config_dict[k] = v
+            
+            # Special mapping: parquet_output (YAML) -> output (CLI)
+            if args_namespace.output is None and 'parquet_output' in target_sim:
+                config_dict['output'] = target_sim['parquet_output']
+        else:
+            print(f"Error: Simulation ID '{args_namespace.sim_id}' not found in config.")
+            sys.exit(1)
+    else:
+        sim_pairs = [
+            (
+                str(s['event_list']), 
+                str(s['dir']), 
+                str(s.get('fit_results_csv')) if 'fit_results_csv' in s else None
+            )
+            for s in simulations
+        ]
+    
     if not sim_pairs:
-        print("Error: No simulations found in --sims-config YAML.")
+        print("Error: No simulations found in configuration.")
         sys.exit(1)
-    # YAML can override the starfields directory
-    if 'gulls_stars_dir' in config:
-        args.gulls_stars_dir = str(config['gulls_stars_dir'])
-    sources_filename = config.get('sources_file', 'binary_gulls_surot2d_H2024_V2.sources')
-    print(f"Processing {len(sim_pairs)} simulation(s) from {args.sims_config}")
+
+    class ConfigProxy:
+        def __init__(self, d):
+            for k, v in d.items():
+                setattr(self, k, v)
+            for k, v in args_namespace.__dict__.items():
+                if not hasattr(self, k):
+                    setattr(self, k, v)
+
+    args = ConfigProxy(config_dict)
+
+    print(f"Processing {len(sim_pairs)} simulation(s) using config: {config_path or 'No config file provided'}")
 
     # Load all event-list DataFrames upfront
     all_metas = [pd.read_csv(el, sep=r'\s+', header=0) for el, _, _ in sim_pairs]
@@ -695,6 +751,7 @@ merged output file has a unique identifier.
         # Experienced-tier addition: astrometry
         "measured_ra_deg", "measured_dec_deg",
         "measured_ra_err_deg", "measured_dec_err_deg",
+        "obs_x", "obs_y", "obs_z",
         # NOTE: usevar and var_flux_signal are intentionally excluded — they reveal
         # which events had variability injected. Variability is baked into flux_uJy only.
     ]
@@ -705,14 +762,13 @@ merged output file has a unique identifier.
         (1322.25, 1392.75), (1502.25, 1572.75), (1687.25, 1757.75)
     ]
 
-    src_list_path = os.path.join(args.gulls_stars_dir, sources_filename)
+    src_list_path = os.path.join(args.gulls_stars_dir, args.sources_file)
     if not os.path.exists(src_list_path):
         print(f"Error: Source list not found at {src_list_path}")
         return
     src_list = pd.read_csv(src_list_path, sep=r'\s+', header=None)
     src_list.columns = ['field', 'l', 'b', 'l_sep', 'b_sep', 'solid_angle', 'filename']
 
-    hdf_cache = {}
     hdf_cache = {}
     cat_cache = {}
     all_dfs = []
