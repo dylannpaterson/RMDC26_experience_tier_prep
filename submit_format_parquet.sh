@@ -19,7 +19,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=1
-#SBATCH --mem=32G
+#SBATCH --mem=64G
 #SBATCH --time=04:00:00
 #SBATCH --array=0-15                   # 16 workers (0..15); edit to match N_WORKERS
 
@@ -28,7 +28,6 @@ mkdir -p logs sanity_plots
 
 N_WORKERS=16                           # Must match --array=0-<N_WORKERS-1> above
 SIMS_CONFIG="experienced_sims.yaml"
-SANITY_DIR="sanity_plots"
 SCRIPT="format_to_parquet.py"
 
 module load mamba
@@ -44,9 +43,6 @@ echo "=========================================================="
 
 python $SCRIPT \
     --sims-config  "$SIMS_CONFIG" \
-    --sanity-plots-dir "$SANITY_DIR" \
-    --add-variability \
-    --var-fraction 0.5 \
     --n-workers    $N_WORKERS \
     --worker-index $SLURM_ARRAY_TASK_ID
 

@@ -15,9 +15,10 @@ ndays: 5000
 add_variability: true
 sanity_plots_dir: sanity_plots
 max_sanity_plots: null
-fit_jobs: 1
-fit_skip_plots: false
-fit_skip_consolidation: false
+fit_experienced_folder:
+  jobs: 1
+  skip_plots: false
+  skip_consolidation: false
 
 simulations:
   - name: CPSQ12101

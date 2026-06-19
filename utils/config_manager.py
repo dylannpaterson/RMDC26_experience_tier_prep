@@ -32,13 +32,13 @@ def load_config(args_namespace, config_path=None):
         with open(config_path, 'r') as f:
             loaded_yaml = yaml.safe_load(f)
             if loaded_yaml:
-                # Check if there is a section for this script
+                # Start with top-level keys as globals/defaults
+                yaml_config = loaded_yaml.copy()
+                # Check if there is a section for this script and merge it
                 # Heuristic: script name without extension
                 script_name = os.path.basename(sys.argv[0]).split('.')[0]
-                if script_name in loaded_yaml:
-                    yaml_config = loaded_yaml[script_name]
-                else:
-                    yaml_config = loaded_yaml
+                if script_name in loaded_yaml and isinstance(loaded_yaml[script_name], dict):
+                    yaml_config.update(loaded_yaml[script_name])
     
     # 4. Merge
     # Start with YAML

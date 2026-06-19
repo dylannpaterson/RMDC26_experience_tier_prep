@@ -650,20 +650,14 @@ merged output file has a unique identifier.
     
     config_dict = load_config(args_namespace, config_path=config_path)
 
-    class ConfigProxy:
-        def __init__(self, d):
-            for k, v in d.items():
-                setattr(self, k, v)
+    # Ensure fallbacks for output and full_output are set in config_dict
+    # so they are carried over to the final ConfigProxy.
+    if config_dict.get('output') is None:
+        config_dict['output'] = args_namespace.output
+    if config_dict.get('full_output') is None:
+        config_dict['full_output'] = args_namespace.full_output or config_dict.get('output')
 
-    args = ConfigProxy(config_dict)
-
-    # CLI overrides YAML
-    if args.output is None:
-        args.output = config_dict.get('output')
-    if args.full_output is None:
-        args.full_output = args.output
-
-    if args.add_variability and GullsButterpyInterface is None:
+    if config_dict.get('add_variability') and GullsButterpyInterface is None:
         raise ImportError(
             "GullsButterpyInterface could not be imported. "
             "Please ensure that the gulls_butterpy_interface repository is "
@@ -1187,63 +1181,80 @@ merged output file has a unique identifier.
                 all_dfs.append(combined_event_df[out_cols])
                 all_full_dfs.append(combined_event_df)  # full unfiltered — written to --full-output
 
+    # --- Shuffle at the event level so events from different sims are
+    # interleaved randomly (observations within each event stay together). ---
+    import gc
     if all_dfs:
         final_df = pd.concat(all_dfs, ignore_index=True)
+        all_dfs.clear()  # Free memory of individual dataframes immediately
+        gc.collect()
 
-        # Shuffle at the event level so events from different sims are
-        # interleaved randomly (observations within each event stay together).
-        unique_names = final_df["name"].unique()
+        # Fix: Convert to numpy array to avoid ArrowStringArray shuffling warning
+        unique_names = np.array(final_df["name"].unique())
         rng = np.random.default_rng(seed=42)
         rng.shuffle(unique_names)
         name_order = {name: idx for idx, name in enumerate(unique_names)}
+        
         final_df = final_df.iloc[
             final_df["name"].map(name_order).argsort(kind="stable")
         ].reset_index(drop=True)
+        gc.collect()
+    else:
+        final_df = pd.DataFrame()
+        name_order = {}
 
-        final_df.to_parquet(worker_output, engine="pyarrow")
-        n_sims = len(sim_pairs)
-        print(f"\nSuccessfully saved {len(final_df)} observations from {n_sims} sim(s) to {worker_output}")
-        print(f"Total unique events in this part: {len(final_df['name'].unique())}")
-        if args.n_workers > 1:
-            print(f"  (part {args.worker_index}/{args.n_workers} — merge parts with merge_parquet_parts.py when all workers finish)")
+    # --- Write part parquet (always, even if empty) ---
+    final_df.to_parquet(worker_output, engine="pyarrow")
+    n_sims = len(sim_pairs)
+    print(f"\nSuccessfully saved {len(final_df)} observations from {n_sims} sim(s) to {worker_output}")
+    print(f"Total unique events in this part: {len(final_df['name'].unique())}")
+    if args.n_workers > 1:
+        print(f"  (part {args.worker_index}/{args.n_workers} — merge parts with merge_parquet_parts.py when all workers finish)")
 
-        # --- Full (secrets) output ---
-        if args.full_output and all_full_dfs:
+    # --- Full (secrets) output ---
+    if args.full_output:
+        if all_full_dfs:
             full_df = pd.concat(all_full_dfs, ignore_index=True)
+            all_full_dfs.clear()  # Free memory of individual dataframes immediately
+            gc.collect()
+            
             # Apply the same event-level shuffle so names align with the challenge file
             full_df = full_df.iloc[
                 full_df["name"].map(name_order).argsort(kind="stable")
             ].reset_index(drop=True)
-            if args.n_workers > 1:
-                full_base, full_ext = os.path.splitext(args.full_output)
-                full_worker_output = f"{full_base}.part{args.worker_index:03d}{full_ext}"
-            else:
-                full_worker_output = args.full_output
-            full_df.to_parquet(full_worker_output, engine="pyarrow")
-            print(f"Full secrets output saved to {full_worker_output} ({len(full_df['name'].unique())} events, {len(full_df.columns)} columns)")
+            gc.collect()
+        else:
+            full_df = pd.DataFrame()
+        if args.n_workers > 1:
+            full_base, full_ext = os.path.splitext(args.full_output)
+            full_worker_output = f"{full_base}.part{args.worker_index:03d}{full_ext}"
+        else:
+            full_worker_output = args.full_output
+        full_df.to_parquet(full_worker_output, engine="pyarrow")
+        print(f"Full secrets output saved to {full_worker_output} ({len(full_df['name'].unique())} events, {len(full_df.columns)} columns)")
 
-        # Write name manifest for this worker
-        output_base, _ = os.path.splitext(worker_output)
-        manifest_path = f"{output_base}_name_manifest.csv"
-        pd.DataFrame(name_manifest).to_csv(manifest_path, index=False)
-        print(f"Name manifest written to {manifest_path}")
+    # Write name manifest for this worker (always, even if empty)
+    output_base, _ = os.path.splitext(worker_output)
+    manifest_path = f"{output_base}_name_manifest.csv"
+    pd.DataFrame(name_manifest).to_csv(manifest_path, index=False)
+    print(f"Name manifest written to {manifest_path}")
 
-        if args.sanity_plots_dir is not None:
-            print(f"Sanity plots written to {args.sanity_plots_dir}/")
+    if args.sanity_plots_dir is not None:
+        print(f"Sanity plots written to {args.sanity_plots_dir}/")
 
-        if args.add_variability:
-            # Save updated event list(s) in-place with has_var column
+    if args.add_variability:
+        # Save updated event list(s) in-place with has_var column
 
-            # Save separate variability metadata
-            if args.var_metadata:
-                var_meta_path = args.var_metadata
-            else:
-                output_base, _ = os.path.splitext(args.output)
-                var_meta_path = f"{output_base}_var_meta.csv"
+        # Save separate variability metadata
+        if args.var_metadata:
+            var_meta_path = args.var_metadata
+        else:
+            output_base, _ = os.path.splitext(args.output)
+            var_meta_path = f"{output_base}_var_meta.csv"
 
-            if var_meta_records:
-                pd.DataFrame(var_meta_records).to_csv(var_meta_path, index=False)
-                print(f"Successfully saved variability metadata to {var_meta_path}")
+        if var_meta_records:
+            pd.DataFrame(var_meta_records).to_csv(var_meta_path, index=False)
+            print(f"Successfully saved variability metadata to {var_meta_path}")
     else:
         print("No data processed.")
 

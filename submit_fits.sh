@@ -36,6 +36,7 @@ echo "=========================================================="
 
 # Run the python script with the --skip-consolidation flag to avoid write conflicts
 python3 $SCRIPT_PATH \
+    --config "experienced_sims.yaml" \
     --dir "$INPUT_DIR" \
     --out "$OUTPUT_DIR" \
     --jobs "$SLURM_CPUS_PER_TASK" \
