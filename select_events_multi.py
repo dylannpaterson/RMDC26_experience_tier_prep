@@ -143,6 +143,8 @@ def fit_mixture_and_get_keys(fit_csv_path):
     # Extract keys
     gmm_keys = set()
     for fname in df_trig['filename']:
+        if ".all.lc" in fname:
+            continue
         base = fname.replace(".det.lc", "").replace(".lc", "")
         parts = base.split("_")
         if len(parts) >= 5:
@@ -150,7 +152,7 @@ def fit_mixture_and_get_keys(fit_csv_path):
                 subrun = int(parts[-3])
                 field = int(parts[-2])
                 event = int(parts[-1])
-                run_pref = parts[1].replace("_ML", "").replace("ML", "").replace("_rerun", "").replace("rerun", "")
+                run_pref = parts[1].replace("_ML", "").replace("ML", "")
                 gmm_keys.add((run_pref, field, event, subrun))
             except ValueError:
                 continue
@@ -159,7 +161,7 @@ def fit_mixture_and_get_keys(fit_csv_path):
 def get_run_prefix(name):
     p = name.split('_')
     if len(p) >= 2:
-        return p[1].replace("_ML", "").replace("ML", "").replace("_rerun", "").replace("rerun", "")
+        return p[1].replace("_ML", "").replace("ML", "")
     return name
 
 def main():
@@ -232,6 +234,8 @@ def main():
             print(f"Loading pre-filtered anomalies from {csv_path}...")
             gmm_df = pd.read_csv(csv_path)
             for fname in gmm_df['filename']:
+                if ".all.lc" in fname:
+                    continue
                 base = fname.replace(".det.lc", "").replace(".lc", "")
                 parts = base.split("_")
                 if len(parts) >= 5:
@@ -239,7 +243,7 @@ def main():
                         subrun = int(parts[-3])
                         field = int(parts[-2])
                         event = int(parts[-1])
-                        run_pref = parts[1].replace("_ML", "").replace("ML", "").replace("_rerun", "").replace("rerun", "")
+                        run_pref = parts[1].replace("_ML", "").replace("ML", "")
                         mixture_keys.add((run_pref, field, event, subrun))
                     except ValueError:
                         continue
@@ -267,7 +271,7 @@ def main():
             with pd.HDFStore(hdf_path, 'r') as store:
                 df = store.select('out')
             
-            runname = os.path.basename(hdf_path).replace(".out.hdf5", "").replace("_rerun", "")
+            runname = os.path.basename(hdf_path).replace(".out.hdf5", "")
             run_pref = get_run_prefix(runname)
             df['run_pref'] = run_pref
             df['runname_orig'] = runname
@@ -361,6 +365,47 @@ def main():
             )
         ]
         df_combined = df_combined[in_gmm]
+
+    # Exclude any events that have an existing .all.lc file on disk
+    if hasattr(args, 'dir') and args.dir:
+        all_lc_files = []
+        for root, dirs, files in os.walk(args.dir):
+            for file in files:
+                if file.endswith(".all.lc"):
+                    all_lc_files.append(os.path.join(root, file))
+        
+        exclude_keys = set()
+        for filepath in all_lc_files:
+            filename = os.path.basename(filepath)
+            base = filename.replace(".all.lc", "")
+            parts = base.split("_")
+            if len(parts) >= 5:
+                try:
+                    subrun = int(parts[-3])
+                    field = int(parts[-2])
+                    event = int(parts[-1])
+                    run_pref = parts[1].replace("_ML", "").replace("ML", "")
+                    
+                    # Only exclude if there is no corresponding det.lc or .lc file
+                    det_path = filepath.replace(".all.lc", ".det.lc")
+                    lc_path = filepath.replace(".all.lc", ".lc")
+                    if not (os.path.exists(det_path) or os.path.exists(lc_path)):
+                        exclude_keys.add((run_pref, field, event, subrun))
+                except ValueError:
+                    continue
+        
+        if exclude_keys:
+            print(f"Found {len(exclude_keys)} physical .all.lc files on disk. Excluding them from selection...")
+            in_exclude = [
+                (p, f, e, s) in exclude_keys
+                for p, f, e, s in zip(
+                    df_combined['run_pref'],
+                    df_combined['Field'].astype(int),
+                    df_combined['EventID'].astype(int),
+                    df_combined['SubRun'].astype(int)
+                )
+            ]
+            df_combined = df_combined[[not x for x in in_exclude]]
 
     # 7. Drop duplicates just in case
     df_combined.drop_duplicates(subset=['run_pref', 'Field', 'EventID', 'SubRun'], inplace=True)

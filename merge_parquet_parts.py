@@ -104,7 +104,7 @@ def main():
     final_df = pd.concat(dfs, ignore_index=True)
 
     # Shuffle at event level (observations within each event stay together)
-    unique_names = final_df["name"].unique()
+    unique_names = np.array(final_df["name"].unique())
     rng = np.random.default_rng(seed=args.seed)
     rng.shuffle(unique_names)
     name_order = {name: idx for idx, name in enumerate(unique_names)}
@@ -125,6 +125,10 @@ def main():
             n_events = len(df['name'].unique()) if len(df) > 0 else 0
             print(f"  full part {i:03d}: {n_events} events, {len(df)} rows")
         full_df = pd.concat(full_dfs, ignore_index=True)
+        # Apply the same global event-level shuffle so names/rows align with the main parquet file
+        full_df = full_df.iloc[
+            full_df["name"].map(name_order).argsort(kind="stable")
+        ].reset_index(drop=True)
         full_df.to_parquet(args.full_output, engine="pyarrow")
         print(f"\nSaved {len(full_df)} rows ({len(full_df['name'].unique())} events) to {args.full_output}")
     elif args.full_output:

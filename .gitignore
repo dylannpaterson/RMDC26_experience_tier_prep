@@ -41,3 +41,7 @@ ENV/
 Thumbs.db
 
 /data
+
+# Simulation scripts
+butterpy
+gulls_butterpy.py

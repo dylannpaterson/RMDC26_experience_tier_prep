@@ -822,26 +822,34 @@ merged output file has a unique identifier.
             event_id = row['event']
             label = row['det_type'][:2]  # '1S' or '2S'
 
-            extension = "all.lc" if subrun == 1 else "det.lc"
+            extension = "det.lc"
 
             # Check nested runname subdirectory or direct subdirectory
             potential_lc_paths = [
                 os.path.join(gulls_out_dir, runname, "lc"),
                 os.path.join(gulls_out_dir, "lc")
             ]
-            lc_path = None
-            lc_name = f"{runname}_{subrun}_{field}_{event_id}.{extension}"
+            
+            lc_full_path = None
+            lc_name = f"{runname}_{subrun}_{field}_{event_id}.{extension}"  # Default fallback
+            
+            # Robustly try different extensions (.all.lc/.det.lc vs raw .lc)
+            found_lc = False
             for p in potential_lc_paths:
-                if os.path.exists(p):
-                    lc_path = p
+                if not os.path.exists(p):
+                    continue
+                for ext in [extension, "all.lc", "lc"]:
+                    test_name = f"{runname}_{subrun}_{field}_{event_id}.{ext}"
+                    test_path = os.path.join(p, test_name)
+                    if os.path.exists(test_path):
+                        lc_full_path = test_path
+                        lc_name = test_name
+                        found_lc = True
+                        break
+                if found_lc:
                     break
 
-            if lc_path is not None:
-                lc_full_path = os.path.join(lc_path, lc_name)
-            else:
-                lc_full_path = None
-
-            if lc_full_path is None or not os.path.exists(lc_full_path):
+            if lc_full_path is None:
                 print(f"Skipping missing lightcurve: {lc_name}")
                 continue
 
@@ -850,9 +858,7 @@ merged output file has a unique identifier.
             if hdf_key not in sim_hdf_cache:
                 potential_hdf_paths = [
                     os.path.join(gulls_out_dir, runname, "analysis", f"{runname}.out.hdf5"),
-                    os.path.join(gulls_out_dir, runname, "analysis", f"{runname}_rerun.out.hdf5"),
-                    os.path.join(gulls_out_dir, "analysis", f"{runname}.out.hdf5"),
-                    os.path.join(gulls_out_dir, "analysis", f"{runname}_rerun.out.hdf5")
+                    os.path.join(gulls_out_dir, "analysis", f"{runname}.out.hdf5")
                 ]
                 found_hdf = False
                 for p in potential_hdf_paths:
@@ -885,7 +891,41 @@ merged output file has a unique identifier.
 
             # Load Lightcurve
             lc, lc_params = load_lightcurve(lc_full_path)
-            anon_name = f"RMDC26_{flat_task_counter + 1:06d}"  # 1-indexed; consistent across all workers
+
+            # Exclude wide binary source events exceeding 330 mas (3 pixels at 110 mas/pixel)
+            if "Source2_x_thE" in lc.columns and "Source_x_thE" in lc.columns:
+                fs2 = lc_params.get("fs2", {})
+                has_s2_flux = any(f_val > 1e-5 for f_val in fs2.values())
+                if not has_s2_flux and "Source2_relative_flux" in lc.columns:
+                    has_s2_flux = bool((lc["Source2_relative_flux"] > 1e-5).any())
+                if has_s2_flux:
+                    thE_mas = None
+                    with open(lc_full_path, "r") as fh:
+                        for line in fh:
+                            if not line.startswith("#"):
+                                break
+                            if "#Astrometry_Frame:" in line:
+                                parts = line.split()
+                                for p in parts:
+                                    if "thE_mas=" in p:
+                                        try:
+                                            thE_mas = float(p.split("=")[1])
+                                        except:
+                                            pass
+                                break
+                    if thE_mas is None:
+                        thE_mas = 1.0
+                    s1_x = lc["Source_x_thE"].iloc[0]
+                    s1_y = lc["Source_y_thE"].iloc[0]
+                    s2_x = lc["Source2_x_thE"].iloc[0]
+                    s2_y = lc["Source2_y_thE"].iloc[0]
+                    sep_thetaE = np.sqrt((s2_x - s1_x)**2 + (s2_y - s1_y)**2)
+                    sep_mas = sep_thetaE * thE_mas
+                    if sep_mas > 330.0:
+                        print(f"Skipping wide binary event (separation = {sep_mas:.2f} mas > 330.0 mas): {lc_name}")
+                        continue
+
+            anon_name = f"RMDC26_{flat_task_counter + 1 + 188:06d}"  # Starts at 189 (after beginner tier 1-188)
 
             # Sanity plot call moved to AFTER magnitude conversion (see below)
 
@@ -1090,6 +1130,18 @@ merged output file has a unique identifier.
                     with np.errstate(divide="ignore", invalid="ignore"):
                         f_safe = np.maximum(lc_filt["true_relative_flux"], 1e-5)
                         lc_filt["true_mag_novar"] = (ms1 + 2.5 * np.log10(fs1) - 2.5 * np.log10(f_safe))
+                
+                # Define true_mag for sanity plots
+                true_flux_col = None
+                if args.add_variability and lc_filt["usevar"].iloc[0] and "true_relative_flux_var" in lc_filt.columns:
+                    true_flux_col = "true_relative_flux_var"
+                elif "true_relative_flux" in lc_filt.columns:
+                    true_flux_col = "true_relative_flux"
+                    
+                if true_flux_col is not None:
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        f_safe = np.maximum(lc_filt[true_flux_col], 1e-5)
+                        lc_filt["true_mag"] = (ms1 + 2.5 * np.log10(fs1) - 2.5 * np.log10(f_safe))
 
                 if args.add_variability and lc_filt["usevar"].iloc[0]:
                     flux_col     = "measured_relative_flux_var"
@@ -1105,6 +1157,12 @@ merged output file has a unique identifier.
                 scale_uJy = 3.631e9 * 10**(-m0 / 2.5)
                 lc_filt["flux_uJy"]     = scale_uJy * lc_filt[flux_col].values
                 lc_filt["flux_err_uJy"] = scale_uJy * lc_filt[flux_err_col].values
+
+                # Handle potential NaN values in flux_err_uJy arising from division-by-zero
+                # in the variability pipeline's fractional error calculation when relative flux is 0.
+                nan_mask = np.isnan(lc_filt["flux_err_uJy"])
+                if nan_mask.any():
+                    lc_filt.loc[nan_mask, "flux_err_uJy"] = scale_uJy * lc_filt.loc[nan_mask, "measured_relative_flux_error"]
                 # Negative flux values are kept as-is — they are physically meaningful
                 # (sky-noise-dominated epochs) and require no clipping or shifting.
 
