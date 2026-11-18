@@ -275,8 +275,8 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
     if has_var_panel:
         height_ratios.append(0.55)
 
-    fig = plt.figure(figsize=(15, 4.2 * total_rows))
-    gs = fig.add_gridspec(total_rows, 2, height_ratios=height_ratios,
+    fig = plt.figure(figsize=(20, 4.2 * total_rows))
+    gs = fig.add_gridspec(total_rows, 3, height_ratios=height_ratios,
                           hspace=0.45, wspace=0.25)
 
 # Main title: just the event name + variability flag
@@ -299,7 +299,7 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
                      ha="center", va="top", fontsize=10, color="#555555",
                      transform=fig.transFigure)
 
-    # 1. Identify peak of the event (t0) to correlate plots
+    # 1. Identify peak of the event (t0_peak) to correlate plots
     t0_peak = None
     if "true_mag" in combined_df.columns and not combined_df["true_mag"].isna().all():
         peak_idx = combined_df["true_mag"].idxmin()
@@ -315,9 +315,11 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
     tE = None
     if fit_row is not None and "fit_t0" in fit_row and not np.isnan(fit_row["fit_t0"]):
         t0 = fit_row["fit_t0"]
+        if t0 < 10000.0:
+            t0 += 2461406.5
     if fit_row is not None and "fit_tE" in fit_row and not np.isnan(fit_row["fit_tE"]):
         tE = fit_row["fit_tE"]
-        
+
     # Fallback to GULLS truth parameters if fit results are not provided
     if t0 is None or np.isnan(t0):
         if "t0" in combined_df.columns and not combined_df["t0"].isna().all():
@@ -333,10 +335,44 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
         else:
             tE = 30.0 # fallback default
 
+    zoom_half_width = np.clip(3 * tE, 15.0, 100.0)
+
+    # Anomaly zoom configuration
+    has_anom = False
+    anomaly_center = t0
+    anomaly_half_width = 15.0
+
+    if fit_row is not None:
+        score_fast = fit_row.get("anomaly_score", 0.0)
+        score_slow = fit_row.get("anomaly_slow_score", 0.0)
+
+        # Check fast anomaly first
+        if score_fast >= 25.0:
+            anomaly_center = fit_row.get("anomaly_t0", t0)
+            if anomaly_center < 10000.0:
+                anomaly_center += 2461406.5
+            dur = fit_row.get("anomaly_duration", 10.0)
+            anomaly_half_width = np.clip(2.5 * dur, 5.0, 100.0)
+            has_anom = True
+        # Check slow anomaly if fast is not significant
+        elif score_slow >= 25.0:
+            anomaly_center = fit_row.get("anomaly_slow_t0", t0)
+            if anomaly_center < 10000.0:
+                anomaly_center += 2461406.5
+            dur = fit_row.get("anomaly_slow_duration", 20.0)
+            anomaly_half_width = np.clip(2.5 * dur, 5.0, 100.0)
+            has_anom = True
+
+    if not has_anom:
+        # Fallback to match fit_experienced_folder.py: same zoom as peak
+        anomaly_center = t0
+        anomaly_half_width = zoom_half_width
+
     # ---- Panel 1: lightcurve in flux (μJy) — one row per filter ----
     for i, filt in enumerate(present_filts):
         ax_full_lc = fig.add_subplot(gs[i, 0])
         ax_zoom_lc = fig.add_subplot(gs[i, 1])
+        ax_anom_lc = fig.add_subplot(gs[i, 2])
         grp = combined_df[combined_df["filt"] == filt]
         col = FILT_COLORS.get(filt, "grey")
         params = SCATTER_PARAMS.get(filt, {"s": 2, "alpha": 0.15})
@@ -350,7 +386,7 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
         def mag_to_uJy(mag_arr):
             return scale_uJy * 10**((m0_filt - mag_arr) / 2.5)
 
-        for ax_lc in [ax_full_lc, ax_zoom_lc]:
+        for ax_lc in [ax_full_lc, ax_zoom_lc, ax_anom_lc]:
             # No-variability scatter (grey, shown only when variability was injected)
             if has_var and "flux_uJy" in grp.columns and "mag_novar" in grp.columns:
                 flux_novar = scale_uJy * grp.get("measured_relative_flux", grp["flux_uJy"] / scale_uJy).values
@@ -402,20 +438,18 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
                                label="true (no-var)" if first_label else "", zorder=2)
                     first_label = False
 
-            if t0_peak is not None:
-                ax_lc.axvline(t0_peak, color="red", ls="--", alpha=0.4,
-                              label="Peak (t0)" if ax_lc == ax_full_lc else "", zorder=1)
+            if t0 is not None:
+                ax_lc.axvline(t0, color="red", ls="--", alpha=0.4,
+                              label="t0 (PSPL Fit)" if ax_lc == ax_full_lc else "", zorder=1)
 
             ax_lc.set_xlabel("BJD")
             ax_lc.set_ylabel(f"{filt} Flux (μJy)")
-            # NOTE: y-axis NOT inverted — flux increases upward (unlike magnitudes)
 
         ax_full_lc.set_title(f"Full Lightcurve - {filt}")
         ax_full_lc.legend(fontsize=8, ncol=4, markerscale=1.5)
 
         # Zoom window
         if t0 is not None:
-            zoom_half_width = np.clip(3 * tE, 15.0, 100.0)
             ax_zoom_lc.set_xlim(t0 - zoom_half_width, t0 + zoom_half_width)
 
             zoom_mask = (grp["bjd"] >= t0 - zoom_half_width) & (grp["bjd"] <= t0 + zoom_half_width)
@@ -426,36 +460,75 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
                     y_pad = max(0.15 * y_range, 0.01 * flux_zoom.median())
                     ax_zoom_lc.set_ylim(flux_zoom.min() - y_pad, flux_zoom.max() + y_pad)
 
-            # CUSUM anomaly shading
-            if fit_row is not None and "anomaly_score" in fit_row:
-                score  = fit_row["anomaly_score"]
-                onset  = fit_row.get("anomaly_onset", np.nan)
-                duration = fit_row.get("anomaly_duration", np.nan)
-                if score >= 25.0 and not np.isnan(onset) and not np.isnan(duration):
-                    ax_zoom_lc.axvspan(onset, onset + duration, color="red", alpha=0.15,
-                                       label="CUSUM Anomaly", zorder=1)
+        # Anomaly zoom window
+        if anomaly_center is not None:
+            ax_anom_lc.set_xlim(anomaly_center - anomaly_half_width, anomaly_center + anomaly_half_width)
 
-            # PSPL fit overlay in μJy (F146 only)
-            if filt == "F146" and fit_row is not None and "fit_t0" in fit_row and not np.isnan(fit_row["fit_t0"]):
-                fit_t0 = fit_row["fit_t0"]
-                fit_u0 = fit_row["fit_u0"]
-                fit_tE = fit_row["fit_tE"]
-                fs_fit = fit_row["fs"]
-                fb_fit = fit_row["fb"]
+            anom_mask = (grp["bjd"] >= anomaly_center - anomaly_half_width) & (grp["bjd"] <= anomaly_center + anomaly_half_width)
+            if "flux_uJy" in grp.columns:
+                flux_anom = grp.loc[anom_mask, "flux_uJy"].dropna()
+                if not flux_anom.empty:
+                    y_range_anom = flux_anom.max() - flux_anom.min()
+                    y_pad_anom = max(0.15 * y_range_anom, 0.01 * flux_anom.median())
+                    ax_anom_lc.set_ylim(flux_anom.min() - y_pad_anom, flux_anom.max() + y_pad_anom)
 
-                t_dense = np.linspace(t0 - zoom_half_width, t0 + zoom_half_width, 1000)
-                u_dense = np.sqrt(fit_u0**2 + ((t_dense - fit_t0) / fit_tE)**2)
-                A_dense = get_paczynski(u_dense)
-                # relative flux → μJy
-                flux_fit_uJy = scale_uJy * (fs_fit * A_dense + fb_fit)
-                ax_zoom_lc.plot(t_dense, flux_fit_uJy, "k--", lw=1.2, label="PSPL Fit", zorder=4)
+        # CUSUM anomaly shading on both zoom_lc and anom_lc
+        if fit_row is not None:
+            score_fast = fit_row.get("anomaly_score", 0.0)
+            onset_fast = fit_row.get("anomaly_onset", np.nan)
+            duration_fast = fit_row.get("anomaly_duration", np.nan)
 
-        ax_zoom_lc.set_title(f"Zoomed {filt} LC")
+            score_slow = fit_row.get("anomaly_slow_score", 0.0)
+            onset_slow = fit_row.get("anomaly_slow_onset", np.nan)
+            duration_slow = fit_row.get("anomaly_slow_duration", np.nan)
+
+            for ax_plot in [ax_zoom_lc, ax_anom_lc]:
+                if score_fast >= 25.0 and not np.isnan(onset_fast) and not np.isnan(duration_fast):
+                    onset_fast_val = onset_fast + 2461406.5 if onset_fast < 10000.0 else onset_fast
+                    ax_plot.axvspan(onset_fast_val, onset_fast_val + duration_fast, color="red", alpha=0.15,
+                                    label="Fast CUSUM" if ax_plot == ax_zoom_lc else "", zorder=1)
+                if score_slow >= 25.0 and not np.isnan(onset_slow) and not np.isnan(duration_slow):
+                    onset_slow_val = onset_slow + 2461406.5 if onset_slow < 10000.0 else onset_slow
+                    ax_plot.axvspan(onset_slow_val, onset_slow_val + duration_slow, color="blue", alpha=0.10,
+                                    label="Slow CUSUM" if ax_plot == ax_zoom_lc else "", zorder=1)
+
+        # PSPL fit overlay in μJy (F146 only)
+        if filt == "F146" and fit_row is not None and "fit_t0" in fit_row and not np.isnan(fit_row["fit_t0"]):
+            fit_t0_val = fit_row["fit_t0"]
+            if fit_t0_val < 10000.0:
+                fit_t0_val += 2461406.5
+            fit_u0_val = fit_row["fit_u0"]
+            fit_tE_val = fit_row["fit_tE"]
+            fs_fit_val = fit_row["fs"]
+            fb_fit_val = fit_row["fb"]
+
+            # Plot on ax_zoom_lc
+            t_dense = np.linspace(t0 - zoom_half_width, t0 + zoom_half_width, 1000)
+            u_dense = np.sqrt(fit_u0_val**2 + ((t_dense - fit_t0_val) / fit_tE_val)**2)
+            A_dense = get_paczynski(u_dense)
+            flux_fit_uJy = scale_uJy * (fs_fit_val * A_dense + fb_fit_val)
+            ax_zoom_lc.plot(t_dense, flux_fit_uJy, "k--", lw=1.2, label="PSPL Fit", zorder=4)
+
+            # Plot on ax_anom_lc
+            t_dense_anom = np.linspace(anomaly_center - anomaly_half_width, anomaly_center + anomaly_half_width, 1000)
+            u_dense_anom = np.sqrt(fit_u0_val**2 + ((t_dense_anom - fit_t0_val) / fit_tE_val)**2)
+            A_dense_anom = get_paczynski(u_dense_anom)
+            flux_fit_uJy_anom = scale_uJy * (fs_fit_val * A_dense_anom + fb_fit_val)
+            ax_anom_lc.plot(t_dense_anom, flux_fit_uJy_anom, "k--", lw=1.2, label="PSPL Fit", zorder=4)
+
+        ax_zoom_lc.set_title(f"Zoom Peak - {filt}")
         ax_zoom_lc.legend(fontsize=8, ncol=4, markerscale=1.5)
+
+        if has_anom:
+            ax_anom_lc.set_title(f"Zoom Anomaly - {filt}")
+        else:
+            ax_anom_lc.set_title(f"Tight Zoom - {filt}")
+        ax_anom_lc.legend(fontsize=8, ncol=4, markerscale=1.5)
 
     # ---- Panel 2: astrometric track (units: milliarcseconds relative to event RA/Dec) ----
     ax_full_ast = fig.add_subplot(gs[n_ast_row, 0])
     ax_zoom_ast = fig.add_subplot(gs[n_ast_row, 1])
+    ax_anom_ast = fig.add_subplot(gs[n_ast_row, 2])
 
     DEG_TO_MAS = 3.6e6  # degrees -> milliarcseconds
 
@@ -463,7 +536,7 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
     ref_ra  = combined_df["measured_ra_deg"].median()  if "measured_ra_deg"  in combined_df.columns else 0.0
     ref_dec = combined_df["measured_dec_deg"].median() if "measured_dec_deg" in combined_df.columns else 0.0
 
-    for ax_ast in [ax_full_ast, ax_zoom_ast]:
+    for ax_ast in [ax_full_ast, ax_zoom_ast, ax_anom_ast]:
         for filt, grp in combined_df.groupby("filt"):
             col = FILT_COLORS.get(filt, "grey")
             if "measured_ra_deg" in grp.columns:
@@ -495,15 +568,15 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
                                 label=f"{filt} true" if first_label else "", zorder=3)
                     first_label = False
 
-        if t0_peak is not None:
-            closest_row = combined_df.iloc[(combined_df["bjd"] - t0_peak).abs().idxmin()]
+        if t0 is not None:
+            closest_row = combined_df.iloc[(combined_df["bjd"] - t0).abs().idxmin()]
             if "true_RA_deg" in combined_df.columns:
                 ra_peak  = (closest_row["true_RA_deg"]  - ref_ra)  * DEG_TO_MAS
                 dec_peak = (closest_row["true_Dec_deg"] - ref_dec) * DEG_TO_MAS
                 if not np.isnan(ra_peak) and not np.isnan(dec_peak):
                     ax_ast.scatter(ra_peak, dec_peak, color="red", marker="o",
                                    s=30, edgecolor="black", zorder=5,
-                                   label="Peak (t0)" if ax_ast == ax_full_ast else "")
+                                   label="t0 (PSPL Fit)" if ax_ast == ax_full_ast else "")
 
         ax_ast.set_xlabel("ΔRA (mas)")
         ax_ast.set_ylabel("ΔDec (mas)")
@@ -533,7 +606,6 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
 
     # Zoomed limits: true track only, near peak
     if "true_RA_deg" in combined_df.columns:
-        zoom_half_width = np.clip(3 * tE, 15.0, 100.0)
         in_window = (combined_df["bjd"] >= t0 - zoom_half_width) & (combined_df["bjd"] <= t0 + zoom_half_width)
         window_df = combined_df[in_window]
         true_ra  = (window_df["true_RA_deg"].dropna()  - ref_ra)  * DEG_TO_MAS
@@ -543,8 +615,25 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
             d_pad = max((true_dec.max() - true_dec.min()) * 0.20, 0.1)
             ax_zoom_ast.set_xlim(true_ra.min()  - r_pad, true_ra.max()  + r_pad)
             ax_zoom_ast.set_ylim(true_dec.min() - d_pad, true_dec.max() + d_pad)
-    ax_zoom_ast.set_title("Zoomed Astrometric Track")
+    ax_zoom_ast.set_title("Zoom Peak Astrometry")
     ax_zoom_ast.legend(fontsize=8, ncol=4, markerscale=1.5)
+
+    # Anomaly zoomed limits: true track only, near anomaly
+    if "true_RA_deg" in combined_df.columns:
+        in_window_anom = (combined_df["bjd"] >= anomaly_center - anomaly_half_width) & (combined_df["bjd"] <= anomaly_center + anomaly_half_width)
+        window_anom_df = combined_df[in_window_anom]
+        true_ra_anom  = (window_anom_df["true_RA_deg"].dropna()  - ref_ra)  * DEG_TO_MAS
+        true_dec_anom = (window_anom_df["true_Dec_deg"].dropna() - ref_dec) * DEG_TO_MAS
+        if not true_ra_anom.empty:
+            r_pad = max((true_ra_anom.max()  - true_ra_anom.min())  * 0.20, 0.1)
+            d_pad = max((true_dec_anom.max() - true_dec_anom.min()) * 0.20, 0.1)
+            ax_anom_ast.set_xlim(true_ra_anom.min()  - r_pad, true_ra_anom.max()  + r_pad)
+            ax_anom_ast.set_ylim(true_dec_anom.min() - d_pad, true_dec_anom.max() + d_pad)
+    if has_anom:
+        ax_anom_ast.set_title("Zoom Anomaly Astrometry")
+    else:
+        ax_anom_ast.set_title("Tight Zoom Astrometry")
+    ax_anom_ast.legend(fontsize=8, ncol=4, markerscale=1.5)
 
     # ---- Panel 3: variability signal (only when variability was injected) ----
     if has_var_panel:
@@ -554,14 +643,18 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir, usevar=Fal
         vgrp = combined_df[combined_df["filt"] == primary_filt].sort_values("bjd")
         t_v   = vgrp["bjd"].values
         
-        # Calculate the difference: clean variable flux - clean relative flux
-        if "true_relative_flux_var" in vgrp.columns and "true_relative_flux" in vgrp.columns:
+        # Calculate the isolated variability signal: fs1 * (variability_flux - 1.0)
+        if "variability_flux" in vgrp.columns and vgrp["variability_flux"].notna().any():
+            fs1_val = vgrp["fs1"].iloc[0] if "fs1" in vgrp.columns else 1.0
+            var_signal = fs1_val * (vgrp["variability_flux"].values - 1.0)
+            plot_label = f"{primary_filt} isolated var signal"
+        elif "true_relative_flux_var" in vgrp.columns and "true_relative_flux" in vgrp.columns:
             var_signal = vgrp["true_relative_flux_var"].values - vgrp["true_relative_flux"].values
-            plot_label = f"{primary_filt} true var signal"
+            plot_label = f"{primary_filt} true var signal (magnified)"
         else:
             # Fallback to measured difference if true columns are missing
             var_signal = vgrp["measured_relative_flux_var"].values - vgrp.get("measured_relative_flux", vgrp["measured_relative_flux_var"]).values
-            plot_label = f"{primary_filt} measured var signal"
+            plot_label = f"{primary_filt} measured var signal (magnified)"
 
         diffs_v  = np.diff(t_v)
         split_v  = np.where(diffs_v > 10.0)[0] + 1
@@ -647,7 +740,7 @@ merged output file has a unique identifier.
     config_path = getattr(args_namespace, 'config', None) or \
                   getattr(args_namespace, 'sims_config', None) or \
                   getattr(args_namespace, 'ms_config', None)
-    
+
     config_dict = load_config(args_namespace, config_path=config_path)
 
     # Ensure fallbacks for output and full_output are set in config_dict
@@ -703,7 +796,7 @@ merged output file has a unique identifier.
             )
             for s in simulations
         ]
-    
+
     if not sim_pairs:
         print("Error: No simulations found in configuration.")
         sys.exit(1)
@@ -720,9 +813,28 @@ merged output file has a unique identifier.
 
     print(f"Processing {len(sim_pairs)} simulation(s) using config: {config_path or 'No config file provided'}")
 
+    # Seed for deterministic shuffling across workers
+    ID_SHUFFLE_SEED = 42
+
     # Load all event-list DataFrames upfront
     all_metas = [pd.read_csv(el, sep=r'\s+', header=0) for el, _, _ in sim_pairs]
     
+    # --- Truly Anonymous ID Mapping ---
+    # Generate a shuffled list of IDs to decouple IDs from simulation order.
+    # Use a fixed seed so every parallel worker generates the exact same mapping.
+    total_events = sum(len(m) for m in all_metas)
+    all_ids = np.arange(189, 189 + total_events)
+    rng = np.random.default_rng(seed=ID_SHUFFLE_SEED)
+    rng.shuffle(all_ids)
+
+    # Slice shuffled IDs into per-simulation lists
+    id_map = []
+    cursor = 0
+    for m in all_metas:
+        length = len(m)
+        id_map.append(all_ids[cursor : cursor + length])
+        cursor += length
+
     # Define physical columns to extract from HDF5
     truth_map = {
         "u0lens1": "u0",
@@ -810,6 +922,7 @@ merged output file has a unique identifier.
         sim_hdf_cache = {}
 
         for i, row in meta.iterrows():
+            row_idx = meta.index.get_loc(i) # Get 0-based positional index
             flat_task_counter += 1
 
             # --- Worker assignment: skip events not belonging to this worker ---
@@ -925,7 +1038,7 @@ merged output file has a unique identifier.
                         print(f"Skipping wide binary event (separation = {sep_mas:.2f} mas > 330.0 mas): {lc_name}")
                         continue
 
-            anon_name = f"RMDC26_{flat_task_counter + 1 + 188:06d}"  # Starts at 189 (after beginner tier 1-188)
+            anon_name = f"RMDC26_{id_map[sim_idx][row_idx]:06d}"  # Now truly anonymous
 
             # Sanity plot call moved to AFTER magnitude conversion (see below)
 
@@ -996,6 +1109,8 @@ merged output file has a unique identifier.
                 # Also copy the noiseless variable flux so true_mag in sanity plots reflects variability
                 if "true_relative_flux_var" in g2bp.gulls_dataframe.columns:
                     lc["true_relative_flux_var"] = g2bp.gulls_dataframe["true_relative_flux_var"].values
+                if "variability_flux" in g2bp.gulls_dataframe.columns:
+                    lc["variability_flux"] = g2bp.gulls_dataframe["variability_flux"].values
 
                 # Write LC file if output directory is provided
                 if args.write_var_lc_dir is not None:
@@ -1097,6 +1212,7 @@ merged output file has a unique identifier.
                 # The header gives ms1 (mag of source 1) and fs1 (fraction of source 1 flux relative to total unmagnified flux)
                 m0 = ms1 + 2.5*np.log10(fs1)
                 lc_filt["m0"] = m0
+                lc_filt["fs1"] = fs1
                 
                 # Source Magnitudes
                 lc_filt["mag_source1"] = ms1

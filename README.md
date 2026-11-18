@@ -15,11 +15,11 @@ The experienced tier data can be found in **RMDC26_Experienced_Data.parquet**. I
 | `b_deg` | float64 | Galactic latitude of the event in degrees. Range: [-90, 90]. |
 | `ra_deg` | float64 | Catalog right ascension of the event in degrees. Range: [0, 360]. |
 | `dec_deg` | float64 | Catalog declination of the event in degrees. Range: [-90, 90]. |
-| `bjd` | float64 | Barycentric Julian Date of the observation. Approximate range: 2,461,447–2,463,164 (~2025–2026). |
+| `bjd` | float64 | Barycentric Julian Date of the observation. Approximate range: 2,461,447–2,463,164. |
 | `filt` | string | Filter used for the observation. Values: `F087`, `F146`, `F213`. |
 | `flux_uJy` | float64 | Measured flux in microjanskys (μJy). |
 | `flux_err_uJy` | float64 | Uncertainty in the measured flux in μJy. Always > 0. |
-| `extinction` | float64 | Extinction in the specific filter's band. Calculated from $A_{K_s}$ and filter properties. Range: [0, ~16.4]. |
+| `extinction` | float64 | Extinction in the specific filter's band. Range: [0, ~16.4]. |
 | `saturation_flag` | int64 | Saturation flag: 0 = unsaturated, 1 = saturated. ~0.04% of observations are saturated. |
 | `measured_ra_deg` | float64 | Measured right ascension in degrees. Range: [0, 360]. |
 | `measured_dec_deg` | float64 | Measured declination in degrees. Range: [-90, 90]. |
@@ -36,7 +36,7 @@ The experienced tier data can be found in **RMDC26_Experienced_Data.parquet**. I
 - **Total rows**: 103,281,456
 - **Unique events**: 2,087
 - **Observations per event**: 49,488 (all events have the same number)
-- **Filters per event**: All events have observations in all 3 filters (F087, F146, F213)
+- **Filters per event**: All events have observations in 3 filters (F087, F146, F213)
 - **Filter distribution**: F146 (~93.9%), F087 (~3.0%), F213 (~3.0%)
 - **Saturated observations**: ~0.04% (42,831 out of 103,281,456)
 
@@ -51,7 +51,7 @@ The experienced tier data can be found in **RMDC26_Experienced_Data.parquet**. I
 **Sample Bias & Selection:**
 - **Anomaly Filtering:** This dataset has been filtered to include only events that likely contain an anomaly (e.g., planetary or lunar perturbations). Note that some false-positive anomaly detections may be present.
 - **Non-Representativeness:** Due to this filtering, the sample is **not representative** of the full population of events expected from the Roman Space Telescope, nor is it representative of the full range of anomaly types expected in the actual mission.
-- **Stellar Variability:** To increase realism, stellar variability due to starspots has been added to a subset of the events using [butterpy](https://github.com/zclaytor/butterpy).
+- **Stellar Variability:** To increase realism, stellar variability due to starspots has been added to a subset of the sources using [butterpy](https://github.com/zclaytor/butterpy).
 
 **Disclaimer:** This dataset is intended for testing and development purposes and should be used with the understanding of the biases described above.
 
